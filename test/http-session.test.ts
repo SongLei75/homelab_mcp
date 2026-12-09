@@ -71,7 +71,7 @@ describe('Modern HTTP MCP protocol', () => {
 
       const health = await app.request('/healthz');
       expect(health.status).toBe(200);
-      expect(await health.json()).toMatchObject({ name: 'private-mcp' });
+      expect(await health.json()).toMatchObject({ name: 'homelab_mcp' });
 
       const list = await rpc(app, 2, 'tools/list');
       expect(list.status).toBe(200);

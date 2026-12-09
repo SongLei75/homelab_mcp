@@ -22,10 +22,17 @@ type PlaywrightTool = {
 };
 
 const CLI = fileURLToPath(new URL('../../node_modules/.bin/playwright-mcp', import.meta.url));
+const IDLE_TIMEOUT_MS = 10 * 60 * 1000;
+
+type ClientState = {
+  pending: Promise<Client>;
+  activeCalls: number;
+  idleTimer?: ReturnType<typeof setTimeout>;
+};
 
 function startClient(browserType: BrowserType): Promise<Client> {
   if (browserType === 'chrome' && !process.env.PLAYWRIGHT_MCP_EXTENSION_TOKEN?.trim()) {
-    throw new Error('PLAYWRIGHT_MCP_EXTENSION_TOKEN is missing from the private MCP process environment; Chrome extension mode is unavailable.');
+    throw new Error('PLAYWRIGHT_MCP_EXTENSION_TOKEN is missing from the homelab_mcp process environment; Chrome extension mode is unavailable.');
   }
   const client = new Client({ name: 'homelab-playwright-proxy', version: '0.1.0' });
   const env = getDefaultEnvironment();
@@ -54,7 +61,7 @@ function startClient(browserType: BrowserType): Promise<Client> {
  * created by Playwright on the first tool call for each mode.
  */
 export class PlaywrightBridge {
-  private readonly clients = new Map<BrowserType, Promise<Client>>();
+  private readonly clients = new Map<BrowserType, ClientState>();
   private readonly nativeTools = new Map<string, NativeTool>();
   private preparedTools: readonly PlaywrightTool[] = [];
   private closed = false;
@@ -101,16 +108,41 @@ export class PlaywrightBridge {
     }
   }
 
-  private getClient(browserType: BrowserType): Promise<Client> {
+  private acquireClient(browserType: BrowserType): ClientState {
     if (this.closed) throw new Error('Playwright bridge is closed');
-    const current = this.clients.get(browserType);
-    if (current) return current;
-    const pending = startClient(browserType);
-    this.clients.set(browserType, pending);
-    void pending.catch(() => {
-      if (this.clients.get(browserType) === pending) this.clients.delete(browserType);
-    });
-    return pending;
+    let state = this.clients.get(browserType);
+    if (!state) {
+      const pending = startClient(browserType);
+      state = { pending, activeCalls: 0 };
+      this.clients.set(browserType, state);
+      const created = state;
+      void pending.catch(() => {
+        if (this.clients.get(browserType) === created) this.clients.delete(browserType);
+      });
+    }
+    if (state.idleTimer) clearTimeout(state.idleTimer);
+    state.idleTimer = undefined;
+    state.activeCalls++;
+    return state;
+  }
+
+  private releaseClient(browserType: BrowserType, state: ClientState): void {
+    state.activeCalls--;
+    if (state.activeCalls !== 0) return;
+
+    // A failed connection is retired after its last in-flight call completes.
+    if (this.clients.get(browserType) !== state) {
+      void state.pending.then(client => client.close()).catch(() => {});
+      return;
+    }
+    state.idleTimer = setTimeout(() => {
+      if (this.clients.get(browserType) !== state || state.activeCalls !== 0) return;
+      this.clients.delete(browserType);
+      void state.pending.then(client => client.close()).catch(error => {
+        console.error(`Playwright ${browserType} idle shutdown failed:`, error);
+      });
+    }, IDLE_TIMEOUT_MS);
+    state.idleTimer.unref();
   }
 
   async callTool(name: string, args: Record<string, unknown>, browserType: BrowserType): Promise<CallToolResult> {
@@ -118,23 +150,21 @@ export class PlaywrightBridge {
       return { isError: true, content: [{ type: 'text', text: `Unknown Playwright tool: ${name}` }] };
     }
     if (browserType === 'chrome' && !process.env.PLAYWRIGHT_MCP_EXTENSION_TOKEN?.trim()) {
-      return { isError: true, content: [{ type: 'text', text: 'PLAYWRIGHT_MCP_EXTENSION_TOKEN is missing from the private MCP process environment; Chrome extension mode is unavailable.' }] };
+      return { isError: true, content: [{ type: 'text', text: 'PLAYWRIGHT_MCP_EXTENSION_TOKEN is missing from the homelab_mcp process environment; Chrome extension mode is unavailable.' }] };
     }
-    let pending: Promise<Client> | undefined;
+    let state: ClientState | undefined;
     try {
-      pending = this.getClient(browserType);
-      const client = await pending;
+      state = this.acquireClient(browserType);
+      const client = await state.pending;
       return await client.callTool({ name, arguments: args }) as CallToolResult;
     } catch (error) {
-      if (pending && this.clients.get(browserType) === pending) {
-        this.clients.delete(browserType);
-        const client = await pending.catch(() => undefined);
-        if (client) await client.close().catch(() => {});
-      }
+      if (state && this.clients.get(browserType) === state) this.clients.delete(browserType);
       return {
         isError: true,
         content: [{ type: 'text', text: `Playwright ${browserType} failed: ${error instanceof Error ? error.message : String(error)}` }]
       };
+    } finally {
+      if (state) this.releaseClient(browserType, state);
     }
   }
 
@@ -142,8 +172,9 @@ export class PlaywrightBridge {
     this.closed = true;
     const clients = [...this.clients.values()];
     this.clients.clear();
-    await Promise.all(clients.map(async pending => {
-      const client = await pending.catch(() => undefined);
+    await Promise.all(clients.map(async state => {
+      if (state.idleTimer) clearTimeout(state.idleTimer);
+      const client = await state.pending.catch(() => undefined);
       if (client) await client.close().catch(() => {});
     }));
   }

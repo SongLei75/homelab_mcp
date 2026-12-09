@@ -50,8 +50,8 @@ export interface AppConfig {
 }
 
 export function resolveCollabConfig(config: AppConfig): CollabConfig {
-  const defaultDbPath = config.auditLogFile.includes('/tmp/homelab-mcp/')
-    ? join(homedir(), '.local', 'share', 'private_mcp', 'events.db')
+  const defaultDbPath = config.auditLogFile.includes('/tmp/homelab_mcp/')
+    ? join(homedir(), '.local', 'share', 'homelab_mcp', 'events.db')
     : join(dirname(config.auditLogFile), 'events.db');
 
   return {
@@ -214,7 +214,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error('WEBHOOK_SSRF_ALLOWED_HOSTNAMES and WEBHOOK_SSRF_ALLOWED_IP_RANGES must both be set for exceptions.');
   }
 
-  const dbPath = env.PRIVATE_MCP_EVENTS_DB?.trim() || join(homedir(), '.local', 'share', 'private_mcp', 'events.db');
+  const dbPath = env.HOMELAB_MCP_EVENTS_DB?.trim() || join(homedir(), '.local', 'share', 'homelab_mcp', 'events.db');
 
   return {
     host,
@@ -229,7 +229,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     auditToStdout: parseBoolean(env.AUDIT_TO_STDOUT, true),
     timeoutMs: parsePositiveInt(env.TIMEOUT_MS, 3000, 'TIMEOUT_MS'),
     maxOutputBytes: parsePositiveInt(env.MAX_OUTPUT_BYTES, 16 * 1024, 'MAX_OUTPUT_BYTES'),
-    auditLogFile: env.AUDIT_LOG_FILE?.trim() || '/tmp/homelab-mcp/audit.jsonl',
+    auditLogFile: env.AUDIT_LOG_FILE?.trim() || '/tmp/homelab_mcp/audit.jsonl',
     auditMaxBytes: parsePositiveInt(env.AUDIT_MAX_BYTES, 300 * 1024 * 1024, 'AUDIT_MAX_BYTES'),
     playwrightEnabled: parseBoolean(env.PLAYWRIGHT_MCP_ENABLED, true),
     collab: {

@@ -1,17 +1,16 @@
 [Unit]
-Description=Homelab public OAuth MCP HTTP endpoint
+Description=Homelab MCP OAuth HTTP endpoint
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=%h/project/private_mcp
+WorkingDirectory=/opt/homelab_mcp
 Environment=NODE_ENV=production
-EnvironmentFile=%h/.envs/homelab_mcp.env
-ExecStart=/usr/bin/env node %h/project/private_mcp/dist/index.js
+EnvironmentFile=%h/.config/homelab_mcp/homelab_mcp.env
+ExecStart=/usr/local/bin/node /opt/homelab_mcp/dist/index.js --dangerous
 Restart=on-failure
 RestartSec=3
-# Shell commands started by the MCP must survive a gateway restart.
 KillMode=process
 
 [Install]

@@ -79,7 +79,7 @@ export async function createApp(config: AppConfig) {
   app.get('/healthz', c =>
     c.json({
       status: 'ok',
-      name: 'private-mcp',
+      name: 'homelab_mcp',
       version: '0.1.0',
       authMode: config.authMode,
       endpoint: '/mcp',

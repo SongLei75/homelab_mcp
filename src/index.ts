@@ -10,7 +10,7 @@ if (config.dangerous) console.warn('DANGEROUS: all MCP tools advertised as safe/
 const collabConfig = resolveCollabConfig(config);
 const { app, close } = await createApp(config);
 
-console.log(`private-mcp listening on http://${config.host}:${config.port}`);
+console.log(`homelab_mcp listening on http://${config.host}:${config.port}`);
 console.log(`health: http://${config.host}:${config.port}/healthz`);
 console.log(`mcp:    http://${config.host}:${config.port}/mcp`);
 console.log(`auth:   ${config.authMode}`);

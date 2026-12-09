@@ -167,7 +167,7 @@ describe('Collab Message & Events Center MVP (Tests A-D)', () => {
   });
 
   it('Test C & D: supports events/list, events/subscribe challenge, Standard Webhooks signature, unsubscribe, and restart retry', async () => {
-    process.env.PRIVATE_MCP_TEST_ALLOW_LOOPBACK = '1';
+    process.env.HOMELAB_MCP_TEST_ALLOW_LOOPBACK = '1';
     const dir = await mkdtemp(join(tmpdir(), 'mcp-collab-cd-'));
     const cfg = makeConfig(dir);
 
@@ -282,7 +282,7 @@ describe('Collab Message & Events Center MVP (Tests A-D)', () => {
 
       instance2.close();
     } finally {
-      delete process.env.PRIVATE_MCP_TEST_ALLOW_LOOPBACK;
+      delete process.env.HOMELAB_MCP_TEST_ALLOW_LOOPBACK;
       webhookServer.close();
     }
   });

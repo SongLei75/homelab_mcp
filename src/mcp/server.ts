@@ -37,7 +37,7 @@ export function createMcpServer(
   const collab = runtime?.collab;
   const server = new McpServer(
     {
-      name: 'private-mcp',
+      name: 'homelab_mcp',
       title: 'My Computer',
       version: '0.1.0'
     },

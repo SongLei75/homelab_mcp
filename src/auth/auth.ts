@@ -76,7 +76,7 @@ export function createAuthMiddleware(config: AppConfig, audit: AuditLogger): Mid
           reason: 'missing or invalid bearer token',
           authMode: config.authMode
         });
-        return c.json({ error: 'unauthorized' }, 401, { [challengeHeaderName]: 'Bearer realm="private-mcp"' });
+        return c.json({ error: 'unauthorized' }, 401, { [challengeHeaderName]: 'Bearer realm="homelab_mcp"' });
       }
 
       await next();

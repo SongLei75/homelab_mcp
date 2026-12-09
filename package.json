@@ -1,5 +1,5 @@
 {
-  "name": "private-mcp",
+  "name": "homelab_mcp",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -18,10 +18,10 @@
     "http:uninstall": "bash scripts/uninstall-http-service.sh",
     "http:status": "systemctl --user status homelab_mcp.service --no-pager",
     "http:logs": "journalctl --user -u homelab_mcp.service -n 100 --no-pager",
-    "tunnel:install": "bash scripts/install-openai-tunnel-service.sh",
-    "tunnel:uninstall": "bash scripts/uninstall-openai-tunnel-service.sh",
-    "tunnel:status": "systemctl --user status openai-tunnel-client.service --no-pager",
-    "tunnel:logs": "journalctl --user -u openai-tunnel-client.service -n 100 --no-pager"
+    "tunnel:install": "bash scripts/install-homelab_mcp-tunnel-service.sh",
+    "tunnel:uninstall": "bash scripts/uninstall-homelab_mcp-tunnel-service.sh",
+    "tunnel:status": "systemctl --user status homelab_mcp_tunnel.service --no-pager",
+    "tunnel:logs": "journalctl --user -u homelab_mcp_tunnel.service -n 100 --no-pager"
   },
   "dependencies": {
     "@cfworker/json-schema": "4.1.1",

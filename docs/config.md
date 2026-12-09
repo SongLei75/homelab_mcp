@@ -51,29 +51,27 @@ source /path/to/envfile
 set +a
 ```
 
-The example user service reads `%h/.envs/homelab_mcp.env`.
+The example user service reads `%h/.config/homelab_mcp/homelab_mcp.env`.
 
 A user-service example is available at `examples/systemd/homelab_mcp.service`.
 An envfile example is available at `examples/env/homelab_mcp.env.example`.
 
 ## Runtime naming and service management
 
-- `private_mcp` is the Git repository and source directory.
-- `private-mcp` is the npm package and MCP server identity.
-- `homelab_mcp.service` is the **only** local HTTP MCP systemd service.
-  It loads `%h/.envs/homelab_mcp.env` and runs `dist/index.js`.
-- `openai-tunnel-client.service` connects to the **same HTTP backend** via
-  `http://127.0.0.1:8787/mcp` using the `homelab-http` tunnel profile.
-  It loads both its existing control-plane environment and
-  `%h/.envs/homelab_mcp.env` for `MCP_TUNNEL_TOKEN`.
-- `cloudflared.service` is the shared Cloudflare Tunnel, configured in the
-  separate `~/project/infra` Terraform repository. It routes
-  `https://mcp.songlei.me/mcp` to HTTP port 8787.
-
-Use `npm run http:status`, `npm run http:logs`, `npm run tunnel:status`,
-and `npm run tunnel:logs` to inspect the active services. The HTTP installer
-uses the existing `homelab_mcp.service` and preserves its unit file if it is
-already installed. It will not create a second HTTP service.
+- `homelab_mcp` is the source repository, npm package, and MCP server identity.
+- `npm run http:install` builds in a disposable temporary directory and installs
+  only `dist`, production `node_modules`, and package metadata to `/opt/homelab_mcp`.
+  Runtime files and the user service do not depend on the source checkout.
+- `homelab_mcp.service` serves `http://127.0.0.1:8787/mcp` from `/opt/homelab_mcp`,
+  and reads `%h/.config/homelab_mcp/homelab_mcp.env`. Its persistent event database defaults
+  to `%h/.local/share/homelab_mcp/events.db`.
+- `homelab_mcp_tunnel.service` is an independent, user-installed tunnel client
+  using the `homelab-http` profile. It has no repository working directory.
+- `cloudflared.service` continues to route `https://mcp.songlei.me/mcp` to 8787.
+- `HOMELAB_MCP_STAGE_ONLY=1 npm run http:install` installs the new runtime and
+  unit without restarting the active HTTP service (useful for safe cutovers).
+- `npm run http:status`, `npm run http:logs`, `npm run tunnel:status`, and
+  `npm run tunnel:logs` inspect the user services.
 
 ## MCP protocol and deployment paths
 
@@ -87,7 +85,7 @@ The SDK handles per-request isolation; no custom HTTP session map is used.
   `src/index.ts` process. Its `X-MCP-Tunnel-Token` is verified separately
   from public Auth0 JWTs, never by trusting a loopback source address.
   Put the single high-entropy `MCP_TUNNEL_TOKEN` in
-  `%h/.envs/homelab_mcp.env`; the tunnel profile uses `env:MCP_TUNNEL_TOKEN`
+  `%h/.config/homelab_mcp/homelab_mcp.env`; the tunnel profile uses `env:MCP_TUNNEL_TOKEN`
   for both runtime and discovery/probe headers.
 - Both connections use the same seven core tools: read_logs, read_file,
   write_file, apply_patch, run_command, send_file, and recv_file.

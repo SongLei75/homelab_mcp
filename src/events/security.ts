@@ -125,7 +125,7 @@ export async function assertSafeWebhookUrl(rawUrl: string, policy?: SsrfPolicy):
   }
 
   const allowLoopbackForTest =
-    process.env.PRIVATE_MCP_TEST_ALLOW_LOOPBACK === '1' &&
+    process.env.HOMELAB_MCP_TEST_ALLOW_LOOPBACK === '1' &&
     (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost');
 
   if (!allowLoopbackForTest && parsed.protocol !== 'https:') {
@@ -163,7 +163,7 @@ export async function postWebhook(
 ): Promise<{ status: number; ok: boolean; body: string; contentType: string }> {
   const url = await assertSafeWebhookUrl(rawUrl, policy);
   const hostname = url.hostname.replace(/^\[|\]$/g, '');
-  const isTestLoopback = process.env.PRIVATE_MCP_TEST_ALLOW_LOOPBACK === '1' &&
+  const isTestLoopback = process.env.HOMELAB_MCP_TEST_ALLOW_LOOPBACK === '1' &&
     (hostname === '127.0.0.1' || hostname === 'localhost');
   if (!isTestLoopback && url.port && url.port !== '443') {
     throw new Error('Only HTTPS port 443 is allowed for webhook destinations.');
