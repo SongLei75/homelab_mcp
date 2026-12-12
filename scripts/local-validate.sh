@@ -37,7 +37,7 @@ function headers(method, name) {
 
 try {
   const config = {
-    ...loadConfig({ ...process.env, MCP_AUTH_MODE: 'off', PLAYWRIGHT_MCP_ENABLED: 'false' }),
+    ...loadConfig({ ...process.env, MCP_AUTH_MODE: 'off', PLAYWRIGHT_MCP_ENABLED: 'false', FIREFOX_BRIDGE_ENABLED: 'false' }),
     authMode: 'off',
     auditToStdout: false,
     auditLogFile: join(tmp, 'audit.jsonl'),

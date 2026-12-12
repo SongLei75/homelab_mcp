@@ -6,10 +6,11 @@ import { EventSubscriptionStore } from '../events/store.js';
 import { WebhookDispatcher } from '../events/dispatcher.js';
 import { EventsRpcHandler } from '../events/rpc.js';
 import type { CollabRuntime } from './collab.js';
-import { PlaywrightBridge } from './playwright.js';
+import { BrowserController } from './browser/controller.js';
+import { createBrowserDrivers } from './browser/registry.js';
 
 export interface McpRuntime {
-  playwright?: PlaywrightBridge;
+  browser?: BrowserController;
   collab: CollabRuntime;
   eventsRpc: EventsRpcHandler;
   dispatcher: WebhookDispatcher;
@@ -29,30 +30,24 @@ export async function createMcpRuntime(config: AppConfig): Promise<McpRuntime> {
   const eventsRpc = new EventsRpcHandler(messages, subscriptions, dispatcher, config, options);
   let notifier: (uri: string) => void | Promise<void> = () => {};
   dispatcher.start();
-  let playwright: PlaywrightBridge | undefined;
-  if (config.playwrightEnabled !== false) {
-    const candidate = new PlaywrightBridge();
-    try {
-      await candidate.discover();
-      playwright = candidate;
-    } catch (error) {
-      await candidate.close();
-      console.error('Playwright tool discovery failed; other MCP tools remain available:', error);
-    }
-  }
+  const drivers = createBrowserDrivers({
+    playwright: config.playwrightEnabled !== false,
+    firefox: config.firefoxBridgeEnabled === true
+  });
+  const browser = drivers.length ? new BrowserController(drivers) : undefined;
   const collab: CollabRuntime = {
     messageStore: messages,
     dispatcher: { notifyNewEvent: () => dispatcher.notifyNewEvent() },
     notifyResourceUpdated(uri) { return notifier(uri); }
   };
   return {
-    playwright,
+    browser,
     collab, eventsRpc, dispatcher,
     messageStore: messages, subscriptionStore: subscriptions,
     setResourceNotifier(fn) { notifier = fn; },
     async close() {
       dispatcher.stop();
-      await playwright?.close();
+      await browser?.close();
       db.close();
     }
   };

@@ -46,6 +46,7 @@ export interface AppConfig {
   auditMaxBytes: number;
   dangerous?: boolean;
   playwrightEnabled?: boolean;
+  firefoxBridgeEnabled?: boolean;
   collab?: Partial<CollabConfig>;
 }
 
@@ -232,6 +233,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     auditLogFile: env.AUDIT_LOG_FILE?.trim() || '/tmp/homelab_mcp/audit.jsonl',
     auditMaxBytes: parsePositiveInt(env.AUDIT_MAX_BYTES, 300 * 1024 * 1024, 'AUDIT_MAX_BYTES'),
     playwrightEnabled: parseBoolean(env.PLAYWRIGHT_MCP_ENABLED, true),
+    firefoxBridgeEnabled: parseBoolean(env.FIREFOX_BRIDGE_ENABLED, false),
     collab: {
       dbPath,
       webhookTimeoutMs: parsePositiveInt(env.WEBHOOK_TIMEOUT_MS, 5000, 'WEBHOOK_TIMEOUT_MS'),
