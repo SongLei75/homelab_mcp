@@ -6,6 +6,7 @@ import { FirefoxExtensionTransport } from './firefox-transport.js';
 
 type Args = Record<string, unknown>;
 type Tab = { id: number; index: number; windowId: number; title?: string; url?: string; active: boolean };
+type TaskTabs = { ids: Map<number, Tab>; selected?: number };
 
 function target(value: unknown): Args {
   const selector = requireString(value, 'target').trim();
@@ -20,12 +21,15 @@ function unsupported(tool: string, why: string): CallToolResult {
 /** Firefox WebExtension driver. The shared controller owns browser_* tools and sessions. */
 export class FirefoxDriver implements BrowserDriver {
   readonly id = 'firefox';
+  readonly sharedConnection = true;
+  /** Firefox's signed bridge cannot create tab groups; task ownership lives here. */
+  private readonly tasks = new Map<string, TaskTabs>();
 
   connect(): Promise<FirefoxExtensionTransport> {
     return FirefoxExtensionTransport.create();
   }
 
-  async call(connection: BrowserConnection, tool: string, args: Args): Promise<CallToolResult> {
+  async call(connection: BrowserConnection, tool: string, args: Args, sessionName = 'default'): Promise<CallToolResult> {
     const transport = connection as FirefoxExtensionTransport;
     const native = (command: string, params: Args = {}) => transport.send(command, params);
     const json = async (command: string, params: Args = {}) => resultText(JSON.stringify(await native(command, params), null, 2));
@@ -34,47 +38,116 @@ export class FirefoxDriver implements BrowserDriver {
       if (!Array.isArray(result.tabs)) throw new Error('Firefox extension returned an invalid tab list');
       return result.tabs;
     };
+    let task = this.tasks.get(sessionName);
+    if (!task) {
+      task = { ids: new Map() };
+      this.tasks.set(sessionName, task);
+    }
+    const ownedTabs = async (): Promise<Tab[]> => {
+      const all = await tabs();
+      const live = new Map(all.map(tab => [tab.id, tab]));
+      for (const [id, previous] of task.ids) {
+        const current = live.get(id);
+        // Browser restarts may reuse tab IDs. Refuse to attach to a different window.
+        if (!current || current.windowId !== previous.windowId) task.ids.delete(id);
+        else task.ids.set(id, current);
+      }
+      if (task.selected !== undefined && !task.ids.has(task.selected)) task.selected = undefined;
+      return all.filter(tab => task.ids.has(tab.id));
+    };
+    const createTab = async (): Promise<Tab> => {
+      const before = await tabs();
+      // The signed extension creates active tabs only. Create blank first so
+      // restoring the foreground is not delayed by a page load.
+      const created = await native('new_tab') as Tab;
+      task.ids.set(created.id, created);
+      task.selected = created.id;
+      const foreground = before.find(tab => tab.active && tab.windowId === created.windowId);
+      if (foreground && foreground.id !== created.id) {
+        await native('select_tab', { tab: foreground.id });
+      }
+      return created;
+    };
+    const currentTab = async (): Promise<Tab> => {
+      const owned = await ownedTabs();
+      const chosen = owned.find(tab => tab.id === task.selected) ?? owned[0];
+      if (chosen) {
+        task.selected = chosen.id;
+        return chosen;
+      }
+      return createTab();
+    };
+    const onTab = async (command: string, params: Args = {}) =>
+      native(command, { ...params, tab: (await currentTab()).id });
+    const onTabJson = async (command: string, params: Args = {}) =>
+      resultText(JSON.stringify(await onTab(command, params), null, 2));
     try {
       switch (tool) {
         case 'browser_tabs': {
           const action = requireString(args.action, 'action');
           if (action === 'list') {
-            const current = await tabs();
-            return resultText(current.length
-              ? current.map((t, i) => `- ${i}: ${t.active ? '(active) ' : ''}[${t.title || 'Untitled'}](${t.url || 'about:blank'}) [tabId=${t.id}]`).join('\n')
-              : 'No Firefox tabs');
+            const current = await ownedTabs();
+            return resultText(`Firefox session: ${sessionName} (logical group)\n` +
+              (current.length
+                ? current.map((tab, i) => `- ${i}: ${tab.id === task.selected ? '(selected) ' : ''}[${tab.title || 'Untitled'}](${tab.url || 'about:blank'}) [tabId=${tab.id}]`).join('\n')
+                : 'No tabs in this task session'));
           }
-          if (action === 'new') return json('new_tab', typeof args.url === 'string' ? { url: args.url } : {});
+          if (action === 'new') {
+            const created = await createTab();
+            if (typeof args.url === 'string') {
+              const url = requireString(args.url, 'url');
+              const navigated = await native('navigate', { tab: created.id, url }) as Tab;
+              task.ids.set(created.id, navigated);
+              return resultText(JSON.stringify(navigated, null, 2));
+            }
+            return resultText(JSON.stringify(created, null, 2));
+          }
           if (action === 'select' || action === 'close') {
+            const current = await ownedTabs();
             const index = args.index;
-            if (index === undefined && action === 'close') return json('close_tab');
-            if (!Number.isInteger(index) || (index as number) < 0) throw new Error('index must be a non-negative integer');
-            const list = await tabs();
-            const tab = list[index as number];
-            if (!tab) throw new Error(`Firefox tab index ${index} does not exist; call browser_tabs(action=list)`);
-            return json(action === 'select' ? 'select_tab' : 'close_tab', { tab: tab.id });
+            if (index !== undefined && (!Number.isInteger(index) || (index as number) < 0)) {
+              throw new Error('index must be a non-negative integer');
+            }
+            const tab = index === undefined && action === 'close'
+              ? current.find(item => item.id === task.selected) ?? current[0]
+              : current[index as number];
+            if (!tab) throw new Error('No matching tab in this task session');
+            if (action === 'select') {
+              // Only change the logical task target, never the user's foreground tab.
+              task.selected = tab.id;
+              return resultText(JSON.stringify({ ...tab, selected: true }, null, 2));
+            }
+            const result = await native('close_tab', { tab: tab.id });
+            task.ids.delete(tab.id);
+            if (task.selected === tab.id) task.selected = undefined;
+            return resultText(JSON.stringify(result, null, 2));
           }
           return unsupported(tool, `unknown tab action: ${action}`);
         }
-        case 'browser_navigate': return json('navigate', { url: requireString(args.url, 'url') });
-        case 'browser_navigate_back': return json('go_back');
+        case 'browser_navigate': {
+          const tab = await currentTab();
+          const navigated = await native('navigate', { tab: tab.id, url: requireString(args.url, 'url') }) as Tab;
+          task.ids.set(tab.id, navigated);
+          return resultText(JSON.stringify(navigated, null, 2));
+        }
+        case 'browser_navigate_back': return onTabJson('go_back');
         case 'browser_snapshot': {
           if (args.boxes) return unsupported(tool, 'bounding boxes');
           if (args.filename || args.depth !== undefined) return unsupported(tool, 'filename/depth options');
           if (args.target) return unsupported(tool, 'target-scoped snapshot; use a full snapshot');
-          const result = await native('snapshot') as { snapshot: string };
+          const result = await onTab('snapshot') as { snapshot: string };
           return resultText(result.snapshot);
         }
         case 'browser_click': {
           if (args.button && args.button !== 'left') return unsupported(tool, 'middle/right click');
           if (Array.isArray(args.modifiers) && args.modifiers.length) return unsupported(tool, 'click modifiers');
-          return json('click', { ...target(args.target), double: args.doubleClick === true });
+          return onTabJson('click', { ...target(args.target), double: args.doubleClick === true });
         }
-        case 'browser_hover': return json('hover', target(args.target));
+        case 'browser_hover': return onTabJson('hover', target(args.target));
         case 'browser_type': {
           if (args.slowly) return unsupported(tool, 'per-character keystroke timing');
           if (typeof args.text !== 'string') throw new Error('text must be a string');
-          return json('type', { ...target(args.target), text: args.text, clear: true, submit: args.submit === true });
+          return onTabJson('type', { ...target(args.target), text: args.text, clear: true, submit: args.submit === true });
         }
         case 'browser_fill_form': {
           if (!Array.isArray(args.fields)) throw new Error('fields must be an array');
@@ -84,8 +157,8 @@ export class FirefoxDriver implements BrowserDriver {
             const f = field as Args;
             if (typeof f.value !== 'string') throw new Error('Form field value must be a string');
             const element = target(f.target);
-            if (f.type === 'combobox') results.push(await native('select_option', { ...element, value: f.value }));
-            else if (f.type === 'textbox') results.push(await native('type', { ...element, text: f.value, clear: true }));
+            if (f.type === 'combobox') results.push(await onTab('select_option', { ...element, value: f.value }));
+            else if (f.type === 'textbox') results.push(await onTab('type', { ...element, text: f.value, clear: true }));
             else return unsupported(tool, `form field type '${f.type}'`);
           }
           return resultText(JSON.stringify(results));
@@ -94,17 +167,20 @@ export class FirefoxDriver implements BrowserDriver {
           if (!Array.isArray(args.values) || args.values.length !== 1 || typeof args.values[0] !== 'string') {
             return unsupported(tool, 'exactly one option value must be supplied');
           }
-          return json('select_option', { ...target(args.target), value: args.values[0] });
+          return onTabJson('select_option', { ...target(args.target), value: args.values[0] });
         }
         case 'browser_press_key': {
           const key = requireString(args.key, 'key');
           if (key.includes('+')) return unsupported(tool, 'modifier key combinations');
-          return json('press_key', { key });
+          return onTabJson('press_key', { key });
         }
         case 'browser_take_screenshot': {
           if (args.target || args.fullPage) return unsupported(tool, 'element or full-page screenshot');
           if (args.type && args.type !== 'png') return unsupported(tool, 'non-PNG screenshot format');
-          const result = await native('screenshot') as { dataUrl: string };
+          const tab = await currentTab();
+          const foreground = (await tabs()).find(item => item.id === tab.id)?.active;
+          if (!foreground) return unsupported(tool, 'the signed add-on would bring the task tab to the foreground for screenshots');
+          const result = await native('screenshot', { tab: tab.id }) as { dataUrl: string };
           const prefix = 'data:image/png;base64,';
           if (!result.dataUrl?.startsWith(prefix)) throw new Error('Firefox extension did not return a PNG screenshot');
           const data = result.dataUrl.slice(prefix.length);
@@ -119,19 +195,19 @@ export class FirefoxDriver implements BrowserDriver {
           if (args.target || args.element || args.filename) return unsupported(tool, 'element-scoped execution or file output');
           const source = /^(?:\s*async\s*)?(?:\([^)]*\)\s*=>|function\s*\()/s.test(script)
             ? `return (${script})();` : script;
-          return json('eval', { script: source });
+          return onTabJson('eval', { script: source });
         }
         case 'browser_console_messages': {
           if (args.filename) return unsupported(tool, 'file output');
-          return json('get_console_logs');
+          return onTabJson('get_console_logs');
         }
         case 'browser_network_requests': {
           if (args.filename) return unsupported(tool, 'file output');
-          return json('get_network', { ...(typeof args.filter === 'string' ? { filter: args.filter } : {}), include_body: false });
+          return onTabJson('get_network', { ...(typeof args.filter === 'string' ? { filter: args.filter } : {}), include_body: false });
         }
         case 'browser_find': {
           if (args.filename) return unsupported(tool, 'file output');
-          const result = await native('snapshot') as { snapshot: string };
+          const result = await onTab('snapshot') as { snapshot: string };
           const lines = result.snapshot.split('\n');
           if (typeof args.text === 'string') {
             return resultText(lines.filter(line => line.toLowerCase().includes((args.text as string).toLowerCase())).join('\n') || 'No matches');
@@ -151,7 +227,7 @@ export class FirefoxDriver implements BrowserDriver {
           const expected = requireString(args.text ?? args.textGone, 'text');
           const deadline = Date.now() + ms;
           do {
-            const body = await native('get_text') as { text: string };
+            const body = await onTab('get_text') as { text: string };
             const found = body.text?.includes(expected) || false;
             if (args.text ? found : !found) return resultText('Matching Firefox page state reached');
             await new Promise(resolve => setTimeout(resolve, 400));

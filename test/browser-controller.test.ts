@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { BrowserConnection } from '../src/mcp/browser/client.js';
+import { BrowserSessions, type BrowserConnection, type BrowserDriver } from '../src/mcp/browser/client.js';
 import { BrowserController } from '../src/mcp/browser/controller.js';
 import { createBrowserDrivers } from '../src/mcp/browser/registry.js';
 import { FirefoxDriver } from '../src/mcp/browser/firefox.js';
@@ -37,30 +37,111 @@ describe('Browser control surface', () => {
     }
   }, 20_000);
 
-  it('translates Firefox actions into WebExtension commands, keeping browser_* public', async () => {
-    const send = vi.fn(async (name: string) => name === 'list_tabs'
-      ? { tabs: [{ id: 42, index: 0, windowId: 1, title: 'Example', url: 'https://example.com', active: true }] }
-      : name === 'snapshot' ? { snapshot: '# Example\n- button "Go" [ref=e17]' } : { ok: true });
+  it('uses one Firefox transport for separate named sessions and never navigates the manual tab', async () => {
+    const tabs = [{ id: 42, index: 0, windowId: 1, title: 'Human A', url: 'https://manual.test/a', active: true }];
+    const send = vi.fn(async (command: string, params: Record<string, unknown> = {}): Promise<unknown> => {
+      if (command === 'list_tabs') return { tabs: tabs.map(tab => ({ ...tab })) };
+      if (command === 'new_tab') {
+        tabs.forEach(tab => { tab.active = false; });
+        const tab = { id: tabs.length + 42, index: tabs.length, windowId: 1, title: 'New Tab', url: 'about:blank', active: true };
+        tabs.push(tab);
+        return { ...tab };
+      }
+      if (command === 'select_tab') {
+        tabs.forEach(tab => { tab.active = tab.id === params.tab; });
+        return { ...tabs.find(tab => tab.id === params.tab) };
+      }
+      if (command === 'navigate') {
+        const tab = tabs.find(item => item.id === params.tab)!;
+        tab.url = String(params.url);
+        return { ...tab };
+      }
+      if (command === 'snapshot') return { snapshot: `# session-tab-${params.tab}\n- button "Go" [ref=e17]` };
+      if (command === 'close_tab') {
+        const index = tabs.findIndex(tab => tab.id === params.tab);
+        if (index >= 0) tabs.splice(index, 1);
+      }
+      return { ok: true };
+    });
     const mock = { send, close: async () => {} } as unknown as BrowserConnection;
     const driver = new FirefoxDriver();
-    const listed = await driver.call(mock, 'browser_tabs', { action: 'list' });
-    expect(JSON.stringify(listed.content)).toContain('Example');
-    expect(send).toHaveBeenLastCalledWith('list_tabs', {});
-
-    await driver.call(mock, 'browser_navigate', { url: 'https://example.com' });
-    expect(send).toHaveBeenLastCalledWith('navigate', { url: 'https://example.com' });
-
-    const snap = await driver.call(mock, 'browser_snapshot', {});
-    expect(JSON.stringify(snap.content)).toContain('ref=e17');
-
-    await driver.call(mock, 'browser_click', { target: 'e17' });
-    expect(send).toHaveBeenLastCalledWith('click', { ref: 'e17', double: false });
-
-    await driver.call(mock, 'browser_tabs', { action: 'close', index: 0 });
-    expect(send).toHaveBeenLastCalledWith('close_tab', { tab: 42 });
-
-    const sharedClose = await driver.call(mock, 'browser_close', {});
+    expect(driver.sharedConnection).toBe(true);
+    const first = await driver.call(mock, 'browser_navigate', { url: 'https://task.test/alpha' }, 'alpha');
+    expect(first.isError).not.toBe(true);
+    expect(send).toHaveBeenLastCalledWith('navigate', { tab: 43, url: 'https://task.test/alpha' });
+    expect(tabs.find(tab => tab.id === 42)?.active).toBe(true);
+    expect(tabs.find(tab => tab.id === 42)?.url).toBe('https://manual.test/a');
+    const snap = await driver.call(mock, 'browser_snapshot', {}, 'alpha');
+    expect(JSON.stringify(snap.content)).toContain('session-tab-43');
+    await driver.call(mock, 'browser_click', { target: 'e17' }, 'alpha');
+    expect(send).toHaveBeenLastCalledWith('click', { tab: 43, ref: 'e17', double: false });
+    const other = await driver.call(mock, 'browser_navigate', { url: 'https://task.test/beta' }, 'beta');
+    expect(other.isError).not.toBe(true);
+    expect(send).toHaveBeenLastCalledWith('navigate', { tab: 44, url: 'https://task.test/beta' });
+    const alpha = await driver.call(mock, 'browser_tabs', { action: 'list' }, 'alpha');
+    const beta = await driver.call(mock, 'browser_tabs', { action: 'list' }, 'beta');
+    expect(JSON.stringify(alpha.content)).toContain('tabId=43');
+    expect(JSON.stringify(alpha.content)).not.toContain('tabId=44');
+    expect(JSON.stringify(beta.content)).toContain('tabId=44');
+    await driver.call(mock, 'browser_navigate', { url: 'https://task.test/alpha2' }, 'alpha');
+    expect(tabs).toHaveLength(3);
+    expect(send).toHaveBeenLastCalledWith('navigate', { tab: 43, url: 'https://task.test/alpha2' });
+    const shot = await driver.call(mock, 'browser_take_screenshot', {}, 'alpha');
+    expect(shot.isError).toBe(true);
+    expect(tabs.find(tab => tab.id === 42)?.active).toBe(true);
+    const sharedClose = await driver.call(mock, 'browser_close', {}, 'alpha');
     expect(sharedClose.isError).toBe(true);
+  });
+
+  it('keys process sessions by task, but reuses shared Firefox connections', async () => {
+    const connected: string[] = [];
+    const calls: string[] = [];
+    const close = vi.fn(async () => {});
+    const make = (sharedConnection: boolean): BrowserDriver => ({
+      id: sharedConnection ? 'fox' : 'chrome', sharedConnection,
+      async connect(name: string) { connected.push(`${sharedConnection ? 'fox' : 'chrome'}:${name}`); return { close }; },
+      async call(_client, _tool, _args, name) { calls.push(name); return { content: [{ type: 'text', text: name }] }; }
+    });
+    const controller = new BrowserController([make(false), make(true)]);
+    try {
+      expect(controller.tools.find(tool => tool.name === 'browser_tabs')?.definition.inputSchema).toBeDefined();
+      for (const id of ['chrome', 'fox']) {
+        await controller.callTool('browser_tabs', { action: 'list' }, id, 'A');
+        await controller.callTool('browser_tabs', { action: 'list' }, id, 'B');
+        await controller.callTool('browser_tabs', { action: 'list' }, id, 'A');
+      }
+      expect(connected).toEqual(['chrome:A', 'chrome:B', 'fox:A']);
+      expect(calls).toEqual(['A', 'B', 'A', 'A', 'B', 'A']);
+      expect((await controller.callTool('browser_tabs', { action: 'list' }, 'fox', '  ')).isError).toBe(true);
+    } finally { await controller.close(); }
+    expect(close).toHaveBeenCalledTimes(3);
+  });
+
+  it('closes a task connection only after 10 minutes idle and can reconnect', async () => {
+    vi.useFakeTimers();
+    const connections: string[] = [];
+    const closed = vi.fn(async () => {});
+    const driver: BrowserDriver = {
+      id: 'chrome',
+      async connect(name) { connections.push(name); return { close: closed }; },
+      async call() { return { content: [{ type: 'text', text: 'OK' }] }; }
+    };
+    const sessions = new BrowserSessions();
+    try {
+      await sessions.call(driver, 'browser_tabs', { action: 'list' }, 'Stable Task');
+      expect(connections).toEqual(['Stable Task']);
+      await vi.advanceTimersByTimeAsync(599999);
+      expect(closed).not.toHaveBeenCalled();
+      await sessions.call(driver, 'browser_tabs', { action: 'list' }, 'Stable Task');
+      await vi.advanceTimersByTimeAsync(600000);
+      expect(closed).toHaveBeenCalledTimes(1);
+      await sessions.call(driver, 'browser_tabs', { action: 'list' }, 'Stable Task');
+      expect(connections).toEqual(['Stable Task', 'Stable Task']);
+    } finally {
+      await sessions.close();
+      vi.useRealTimers();
+    }
+    expect(closed).toHaveBeenCalledTimes(2);
   });
 
   it('rejects browser page origins but allows the signed Firefox extension origin', async () => {

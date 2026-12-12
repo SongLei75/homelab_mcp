@@ -8,8 +8,10 @@ export interface BrowserConnection {
 
 export interface BrowserDriver {
   readonly id: string;
-  connect(): Promise<BrowserConnection>;
-  call(connection: BrowserConnection, tool: string, args: Record<string, unknown>): Promise<CallToolResult>;
+  /** A shared transport can multiplex task sessions without opening another listener. */
+  readonly sharedConnection?: boolean;
+  connect(sessionName: string): Promise<BrowserConnection>;
+  call(connection: BrowserConnection, tool: string, args: Record<string, unknown>, sessionName: string): Promise<CallToolResult>;
 }
 
 export function resultError(message: string): CallToolResult {
@@ -51,15 +53,16 @@ export class BrowserSessions {
   private closed = false;
   private readonly idleMs = 10 * 60 * 1000;
 
-  async call(driver: BrowserDriver, tool: string, args: Record<string, unknown>): Promise<CallToolResult> {
+  async call(driver: BrowserDriver, tool: string, args: Record<string, unknown>, sessionName: string): Promise<CallToolResult> {
+    const key = driver.sharedConnection ? driver.id : `${driver.id}\0${sessionName}`;
     if (this.closed) return resultError('Browser controller has been closed');
-    let state = this.sessions.get(driver.id);
+    let state = this.sessions.get(key);
     if (!state) {
-      state = { pending: Promise.resolve().then(() => driver.connect()), active: 0 };
-      this.sessions.set(driver.id, state);
+      state = { pending: Promise.resolve().then(() => driver.connect(sessionName)), active: 0 };
+      this.sessions.set(key, state);
       const created = state;
       void state.pending.catch(() => {
-        if (this.sessions.get(driver.id) === created) this.sessions.delete(driver.id);
+        if (this.sessions.get(key) === created) this.sessions.delete(key);
       });
     }
     if (state.idle) clearTimeout(state.idle);
@@ -67,18 +70,18 @@ export class BrowserSessions {
     state.active++;
     try {
       const client = await state.pending;
-      return await driver.call(client, tool, args);
+      return await driver.call(client, tool, args, sessionName);
     } catch (error) {
-      if (this.sessions.get(driver.id) === state) this.sessions.delete(driver.id);
+      if (this.sessions.get(key) === state) this.sessions.delete(key);
       return resultError(`Browser '${driver.id}' failed: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
       state.active--;
       if (state.active === 0) {
-        if (this.sessions.get(driver.id) === state) {
+        if (this.sessions.get(key) === state) {
           const current = state;
           state.idle = setTimeout(() => {
-            if (this.sessions.get(driver.id) !== current || current.active !== 0) return;
-            this.sessions.delete(driver.id);
+            if (this.sessions.get(key) !== current || current.active !== 0) return;
+            this.sessions.delete(key);
             void current.pending.then(c => c.close()).catch(() => {});
           }, this.idleMs);
           state.idle.unref();

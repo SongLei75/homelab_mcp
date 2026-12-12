@@ -35,7 +35,8 @@ export class BrowserController {
         title: tool.annotations?.title ?? tool.name,
         description: `${tool.description}. Select browserType to target a browser. ` +
           'chrome uses the existing Chrome extension session; firefox uses a signed WebExtension on the existing regular Firefox profile (no automation launch flags). ' +
-          'Firefox element targets may be references from browser_snapshot or unique CSS selectors; unsupported features return an explicit error. Keep browserType consistent throughout a task.',
+          'Use a stable sessionName for each task and repeat it on every call. Chrome resumes a named tab group in background; Firefox reuses task-owned tabs in a logical session. ' +
+          'Firefox element targets may be references from browser_snapshot or unique CSS selectors; unsupported features return an explicit error. Keep browserType and sessionName consistent throughout a task.',
         inputSchema: fromJsonSchema({
           ...tool.inputSchema,
           properties: {
@@ -44,6 +45,12 @@ export class BrowserController {
               type: 'string', enum: modes,
               description: 'Which installed browser driver to use',
               default: this.defaultBrowserType
+            },
+            sessionName: {
+              type: 'string',
+              description: 'Stable task identity shared across browser calls. Reuse the same name to resume the task tabs after idle disconnect; use a new name for a new task.',
+              default: 'default',
+              maxLength: 80
             }
           }
         } as Parameters<typeof fromJsonSchema>[0]),
@@ -52,13 +59,17 @@ export class BrowserController {
     }));
   }
 
-  async callTool(name: string, args: Record<string, unknown>, browserType: string): Promise<CallToolResult> {
+  async callTool(name: string, args: Record<string, unknown>, browserType: string, sessionName = 'default'): Promise<CallToolResult> {
     if (!this.catalog.has(name)) return resultError(`Unknown browser tool: ${name}`);
+    const identity = sessionName.trim();
+    if (!identity || identity.length > 80 || /[\x00-\x1f\x7f]/.test(identity)) {
+      return resultError('sessionName must be 1-80 characters without control characters');
+    }
     const driver = this.drivers.get(browserType);
     if (!driver) {
       return resultError(`Unknown or disabled browserType: ${browserType}. Available: ${[...this.drivers.keys()].join(', ')}`);
     }
-    return this.sessions.call(driver, name, args);
+    return this.sessions.call(driver, name, args, identity);
   }
 
   close(): Promise<void> { return this.sessions.close(); }

@@ -48,7 +48,7 @@ export function createMcpServer(
         ...(runtime ? { events: {} } : {})
       } as any,
       instructions: runtime?.browser
-        ? 'All browser automation uses the shared browser_* tools and browserType parameter. ' +
+        ? 'All browser automation uses browser_* tools with browserType and sessionName. Supply a short stable sessionName for each distinct user task and reuse it on subsequent calls; sessions disconnect after 10 minutes idle. ' +
           'chrome attaches to the existing Chrome extension session; firefox uses a WebExtension in the user\'s normal Firefox with the same cookies and logged-in tabs, without automation launch flags. ' +
           'For Firefox, use references from browser_snapshot or unique CSS selectors. Do not choose a headless browser for logged-in tasks.'
         : undefined
@@ -80,8 +80,12 @@ export function createMcpServer(
         requiredScope: 'mcp:command',
         definition,
         handler: (params: Record<string, unknown>) => {
-          const { browserType, ...args } = params;
-          return runtime.browser!.callTool(name, args, browserType === undefined ? runtime.browser!.defaultBrowserType : String(browserType));
+          const { browserType, sessionName, ...args } = params;
+          return runtime.browser!.callTool(
+            name, args,
+            browserType === undefined ? runtime.browser!.defaultBrowserType : String(browserType),
+            sessionName === undefined ? 'default' : String(sessionName)
+          );
         }
       });
     }
