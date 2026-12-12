@@ -5,14 +5,18 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { connectServer, type BrowserConnection, type BrowserDriver } from './client.js';
+import { ensureDesktopBrowserRunning } from './desktop-launch.js';
 
 const CLI = fileURLToPath(new URL('../../../node_modules/.bin/playwright-mcp', import.meta.url));
 
 /** Playwright is only a driver. The controller owns public browser_* tools. */
 export class PlaywrightDriver implements BrowserDriver {
+  private readonly initialEmptyTabs = new WeakSet<Client>();
+
   constructor(readonly id: string) {}
 
-  connect(sessionName = 'default'): Promise<Client> {
+  async connect(sessionName = 'default'): Promise<Client> {
+    if (this.id === 'chrome') await ensureDesktopBrowserRunning('chrome');
     const env: Record<string, string> = {};
     if (this.id === 'chrome') {
       const token = process.env.PLAYWRIGHT_MCP_EXTENSION_TOKEN?.trim();
@@ -36,6 +40,7 @@ export class PlaywrightDriver implements BrowserDriver {
           const description = result.content.filter(item => item.type === 'text').map(item => item.text).join('\n');
           const tabLines = description.split('\n').filter(line => /^- \d+:/.test(line));
           const blankCurrent = tabLines.some(line => line.includes('(current)') && line.includes('(about:blank)'));
+          if (tabLines.length === 1 && tabLines[0].includes('(about:blank)')) this.initialEmptyTabs.add(client);
           if (blankCurrent) {
             const lastWorking = [...tabLines].reverse().find(line =>
               !line.includes('(about:blank)') && /\]\(https?:\/\//.test(line)
@@ -53,6 +58,19 @@ export class PlaywrightDriver implements BrowserDriver {
 
   call(connection: BrowserConnection, tool: string, args: Record<string, unknown>, _sessionName: string): Promise<CallToolResult> {
     const client = connection as Client;
+    if (this.id === 'chrome') {
+      // The extension allocates one blank tab for a new session. A first
+      // browser_tabs(new, url) should reuse it rather than leave an orphan.
+      if (tool === 'browser_tabs' && args.action === 'new') {
+        const reusable = this.initialEmptyTabs.has(client);
+        this.initialEmptyTabs.delete(client);
+        if (reusable && typeof args.url === 'string' && args.url.length > 0) {
+          return client.callTool({ name: 'browser_navigate', arguments: { url: args.url } }) as Promise<CallToolResult>;
+        }
+      } else if (tool !== 'browser_tabs' || args.action !== 'list') {
+        if (tool !== 'browser_snapshot' && tool !== 'browser_find') this.initialEmptyTabs.delete(client);
+      }
+    }
     return client.callTool({ name: tool, arguments: args }) as Promise<CallToolResult>;
   }
 }

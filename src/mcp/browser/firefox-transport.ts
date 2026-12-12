@@ -17,6 +17,7 @@ export class FirefoxExtensionTransport implements BrowserConnection {
   private readonly pending = new Map<string, Pending>();
   private readonly server: WebSocketServer;
   private closed = false;
+  onUnexpectedDisconnect?: () => void;
 
   private constructor(server: WebSocketServer) {
     this.server = server;
@@ -31,6 +32,7 @@ export class FirefoxExtensionTransport implements BrowserConnection {
         if (this.socket === socket) {
           this.socket = undefined;
           this.failPending(new Error('Firefox extension disconnected'));
+          if (!this.closed) this.onUnexpectedDisconnect?.();
         }
       });
       socket.on('error', () => {});

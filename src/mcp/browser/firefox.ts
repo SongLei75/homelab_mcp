@@ -3,6 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import type { BrowserConnection, BrowserDriver } from './client.js';
 import { requireString, resultError, resultText } from './client.js';
 import { FirefoxExtensionTransport } from './firefox-transport.js';
+import { desktopBrowserPid, ensureDesktopBrowserRunning } from './desktop-launch.js';
 
 type Args = Record<string, unknown>;
 type Tab = { id: number; index: number; windowId: number; title?: string; url?: string; active: boolean };
@@ -24,9 +25,22 @@ export class FirefoxDriver implements BrowserDriver {
   readonly sharedConnection = true;
   /** Firefox's signed bridge cannot create tab groups; task ownership lives here. */
   private readonly tasks = new Map<string, TaskTabs>();
+  private browserPid?: number;
 
-  connect(): Promise<FirefoxExtensionTransport> {
-    return FirefoxExtensionTransport.create();
+  async connect(): Promise<FirefoxExtensionTransport> {
+    // Listen before launching Firefox so its WebExtension can connect on startup.
+    const transport = await FirefoxExtensionTransport.create();
+    try {
+      await ensureDesktopBrowserRunning('firefox');
+      const pid = await desktopBrowserPid('firefox');
+      if (this.browserPid !== undefined && this.browserPid !== pid) this.tasks.clear();
+      this.browserPid = pid;
+      transport.onUnexpectedDisconnect = () => this.tasks.clear();
+      return transport;
+    } catch (error) {
+      await transport.close();
+      throw error;
+    }
   }
 
   async call(connection: BrowserConnection, tool: string, args: Args, sessionName = 'default'): Promise<CallToolResult> {
