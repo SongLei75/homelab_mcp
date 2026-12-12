@@ -1,6 +1,6 @@
 import { homedir } from 'node:os';
 import net from 'node:net';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 
 export type AuthMode = 'off' | 'static_bearer' | 'oauth_placeholder' | 'oauth_jwt';
 
@@ -50,13 +50,13 @@ export interface AppConfig {
   collab?: Partial<CollabConfig>;
 }
 
-export function resolveCollabConfig(config: AppConfig): CollabConfig {
-  const defaultDbPath = config.auditLogFile.includes('/tmp/homelab_mcp/')
-    ? join(homedir(), '.local', 'share', 'homelab_mcp', 'events.db')
-    : join(dirname(config.auditLogFile), 'events.db');
+function defaultEventsDbPath(): string {
+  return join(homedir(), '.local', 'share', 'homelab_mcp', 'events.db');
+}
 
+export function resolveCollabConfig(config: AppConfig): CollabConfig {
   return {
-    dbPath: config.collab?.dbPath ?? defaultDbPath,
+    dbPath: config.collab?.dbPath ?? defaultEventsDbPath(),
     maxChannelNameLength: config.collab?.maxChannelNameLength ?? 64,
     maxMessageContentBytes: config.collab?.maxMessageContentBytes ?? 32 * 1024,
     defaultReadLimit: config.collab?.defaultReadLimit ?? 50,
@@ -215,7 +215,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error('WEBHOOK_SSRF_ALLOWED_HOSTNAMES and WEBHOOK_SSRF_ALLOWED_IP_RANGES must both be set for exceptions.');
   }
 
-  const dbPath = env.HOMELAB_MCP_EVENTS_DB?.trim() || join(homedir(), '.local', 'share', 'homelab_mcp', 'events.db');
+  const dbPath = env.HOMELAB_MCP_EVENTS_DB?.trim() || defaultEventsDbPath();
 
   return {
     host,

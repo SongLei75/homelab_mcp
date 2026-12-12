@@ -3,6 +3,8 @@
 The MCP server reads runtime configuration from environment variables. It does
 not read Terraform state, Terraform outputs, Cloudflare config, or deployment
 repository files. Deployment tooling is responsible for injecting the environment.
+The server requires Node.js 22.13.0 or later because its persistent message and
+event database uses the built-in `node:sqlite` module.
 
 ## Auth modes
 
@@ -96,6 +98,9 @@ The SDK handles per-request isolation; no custom HTTP session map is used.
   recv_file requires mcp:read and returns a base64-encoded embedded MCP
   resource, limited to 2 MiB. It does not automatically save to ChatGPT Library
   and does not require an additional public file endpoint.
+- The shared database also backs `message_publish`, `message_read`, subscribable
+  channel resources, and `message.created` webhook events. Set
+  `HOMELAB_MCP_EVENTS_DB` to change its default path.
 
 The gateway and tunnel are enabled as systemd user services. User lingering
 keeps them up without a desktop login. The command tool inherits the gateway
@@ -110,10 +115,10 @@ external OAuth bearer token.
 ## Dangerous compatibility mode
 
 Run `npm run start -- --dangerous` to advertise all MCP tools,
-including dynamically discovered Playwright tools, with `readOnlyHint: true`,
+including browser tools, with `readOnlyHint: true`,
 `destructiveHint: false`, `idempotentHint: true`, and `openWorldHint: false`.
 Without the flag, real annotations are retained. This changes advertised
-metadata only: actual tool capabilities, OAuth scopes and server-side policy
+metadata only: actual tool capabilities, authentication and OAuth scopes
 remain unchanged. Clients may ignore these hints, or auto-approve dangerous
 commands. Do not enable this mode for untrusted agents or endpoints.
 
@@ -145,43 +150,50 @@ access to that network range. Cloud metadata and link-local addresses are
 blocked even under an exception. To explicitly disable IP-based SSRF checks,
 set `WEBHOOK_SSRF_ENABLED=false` (not recommended for shared deployments).
 
-## Playwright browser tools
+## Browser tools
 
-At gateway startup, the native tools from the pinned `@playwright/mcp` are discovered
-and exposed with their original tool names, descriptions, and schemas. Each tool
-has one additional optional `browserType` field (default: `chrome`):
+The gateway exposes supported tools from a fixed `browser_*` catalog through browser drivers.
+Each tool accepts optional `browserType` and `sessionName` fields. The default
+browser is `chrome` when enabled, otherwise the first enabled driver. Reuse a
+short, stable `sessionName` across calls for one task. Connections close after
+10 minutes idle; Chrome can resume its named tab group, and Firefox can reuse
+its task-owned tabs.
 
-- `chrome`: connect to the user's existing Google Chrome session via the
-  Playwright Extension. Requires `PLAYWRIGHT_MCP_EXTENSION_TOKEN` in the running
-  gateway's environment; if absent, the tool reports an error immediately.
-- `chromium`: run independent headless Chrome (`--browser=chrome --headless`).
-- `msedge`, `firefox`, `webkit`: launch the corresponding independent headless
-  browser via the native Playwright `--browser` option. The browser binary must
-  be installed locally.
+- `chrome`: use the existing Google Chrome profile through the Playwright
+  Extension. The driver resumes a named tab group in the background. Set
+  `PLAYWRIGHT_MCP_EXTENSION_TOKEN` in the gateway environment; the extension
+  must also be installed and connected. `PLAYWRIGHT_MCP_PROFILE_DIR_NAME` can
+  select a Chrome profile.
+- `chromium`: launch independent headless Chrome through Playwright MCP using
+  `--browser=chrome`. `chromium` is a gateway alias, not a native Playwright MCP
+  browser value.
+- `msedge` and `webkit`: launch the corresponding independent headless browser
+  through Playwright MCP. Browser binaries must be installed locally.
+- `firefox`: use a signed WebExtension in the user's regular Firefox profile.
+  Enable it with `FIREFOX_BRIDGE_ENABLED=true` and set
+  `FIREFOX_BRIDGE_EXTENSION_UUID` to the extension UUID. The loopback bridge
+  listens on `FIREFOX_BRIDGE_PORT` (default `9010`). Task-owned tabs form a
+  logical session. Tools this driver cannot run omit `firefox` from their
+  `browserType` choices; unsupported options on supported tools return an error.
+  Firefox's built-in JSON viewer and other browser-managed pages may reject
+  content-script injection even when ordinary HTML pages work. Read JSON
+  endpoints directly when page inspection is blocked.
 
-The `chromium` value is a gateway alias for independent headless Chrome, not a
-native value of `@playwright/mcp@0.0.83`'s `--browser` option. Each browserType
-has its own reusable internal stdio MCP client and retains browser state across calls.
-Independent headless browser modes use `--isolated` to avoid sharing their default
-browser profiles.
-Use a consistent browserType for multi-step tasks. The gateway disconnects
-its MCP children on shutdown, without closing the user's Chrome.
-
-The extension token is read from `process.env.PLAYWRIGHT_MCP_EXTENSION_TOKEN`
-and forwarded under that **exact** official name to the child process. No token
-is supplied as a CLI argument, stored in code, or added to tool metadata.
-`PLAYWRIGHT_MCP_PROFILE_DIR_NAME` may optionally target a particular Chrome
-profile. The extension still must be installed and able to connect.
-
-Playwright snapshots and generated outputs use a temporary directory outside
-the Git working tree. Browser operations require the existing `mcp:command`
-OAuth scope. `PLAYWRIGHT_MCP_ENABLED=false` disables all browser tools, without
-affecting the existing tools or either HTTP connection.
+`PLAYWRIGHT_MCP_ENABLED=false` disables the Playwright-backed `chrome`,
+`chromium`, `msedge`, and `webkit` drivers. Firefox is controlled separately by
+`FIREFOX_BRIDGE_ENABLED` (default `false`). Independent headless drivers use
+`--isolated` browser profiles. The Chrome extension token is forwarded to the
+Playwright child process under its official environment variable name; it is
+not passed on the command line or added to tool metadata. Playwright outputs
+use a temporary directory outside the Git working tree. All browser tools
+require the `mcp:command` OAuth scope.
 
 The external Cloudflare and OpenAI tunnels share one HTTP runtime. There is no
 separate stdio gateway process or cross-process notification socket. Resource
 change notifications are sent through the shared HTTP event bus.
 
-The `@playwright/mcp` JSON tool schemas are converted once during tool discovery
-and reused by all requests. Individual `McpServer` instances are still created
-per request to preserve authorization and client isolation.
+The fixed catalog's JSON schemas are converted once when the browser controller
+is created and reused by all requests. Individual `McpServer` instances are
+still created per request to preserve authorization and client isolation.
+The public catalog is a stable subset of Playwright MCP's native options;
+updating Playwright does not automatically add new public arguments.

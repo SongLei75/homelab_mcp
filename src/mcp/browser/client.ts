@@ -8,6 +8,7 @@ export interface BrowserConnection {
 
 export interface BrowserDriver {
   readonly id: string;
+  readonly supportedTools?: ReadonlySet<string>;
   /** A shared transport can multiplex task sessions without opening another listener. */
   readonly sharedConnection?: boolean;
   connect(sessionName: string): Promise<BrowserConnection>;

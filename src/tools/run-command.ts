@@ -4,7 +4,6 @@ import type { CallToolResult } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
 
 import { AuditLogger } from '../audit/audit.js';
-import { checkToolCall } from '../policy/policy.js';
 import { execCommand } from '../exec/command.js';
 import type { AppConfig } from '../config.js';
 import { getMcpRequestContext } from '../observability/request-context.js';
@@ -55,7 +54,7 @@ export function createRunCommandTool(audit: AuditLogger, config: AppConfig) {
         await audit.write({
           requestId,
           ...correlationFields,
-          event: 'tool.policy',
+          event: 'tool.validation',
           decision: 'deny',
           toolName: 'run_command',
           tool: 'run_command',
@@ -64,23 +63,6 @@ export function createRunCommandTool(audit: AuditLogger, config: AppConfig) {
         });
         return { isError: true, content: [{ type: 'text', text: 'Invalid arguments' }] };
       }
-
-      const policy = checkToolCall({
-        requestId,
-        toolName: 'run_command',
-        command: parsed.data.command,
-        args: parsed.data
-      });
-
-      await audit.write({
-        requestId,
-        ...correlationFields,
-        event: 'tool.policy',
-        decision: policy.allow ? 'allow' : 'deny',
-        toolName: 'run_command',
-        tool: 'run_command',
-        args: parsed.data
-      });
 
       const result = await execCommand({
         command: parsed.data.command,

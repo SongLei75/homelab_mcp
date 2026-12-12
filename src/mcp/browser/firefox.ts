@@ -23,6 +23,13 @@ function unsupported(tool: string, why: string): CallToolResult {
 export class FirefoxDriver implements BrowserDriver {
   readonly id = 'firefox';
   readonly sharedConnection = true;
+  readonly supportedTools = new Set([
+    'browser_tabs', 'browser_navigate', 'browser_navigate_back', 'browser_snapshot',
+    'browser_click', 'browser_hover', 'browser_type', 'browser_fill_form',
+    'browser_select_option', 'browser_press_key', 'browser_take_screenshot',
+    'browser_evaluate', 'browser_console_messages', 'browser_network_requests',
+    'browser_find', 'browser_wait_for'
+  ]);
   /** Firefox's signed bridge cannot create tab groups; task ownership lives here. */
   private readonly tasks = new Map<string, TaskTabs>();
   private browserPid?: number;
@@ -35,7 +42,6 @@ export class FirefoxDriver implements BrowserDriver {
       const pid = await desktopBrowserPid('firefox');
       if (this.browserPid !== undefined && this.browserPid !== pid) this.tasks.clear();
       this.browserPid = pid;
-      transport.onUnexpectedDisconnect = () => this.tasks.clear();
       return transport;
     } catch (error) {
       await transport.close();
@@ -45,6 +51,11 @@ export class FirefoxDriver implements BrowserDriver {
 
   async call(connection: BrowserConnection, tool: string, args: Args, sessionName = 'default'): Promise<CallToolResult> {
     const transport = connection as FirefoxExtensionTransport;
+    const pid = await desktopBrowserPid('firefox');
+    if (pid !== this.browserPid) {
+      this.tasks.clear();
+      this.browserPid = pid;
+    }
     const native = (command: string, params: Args = {}) => transport.send(command, params);
     const json = async (command: string, params: Args = {}) => resultText(JSON.stringify(await native(command, params), null, 2));
     const tabs = async (): Promise<Tab[]> => {
@@ -144,7 +155,7 @@ export class FirefoxDriver implements BrowserDriver {
           task.ids.set(tab.id, navigated);
           return resultText(JSON.stringify(navigated, null, 2));
         }
-        case 'browser_navigate_back': return onTabJson('go_back');
+        case 'browser_navigate_back': return await onTabJson('go_back');
         case 'browser_snapshot': {
           if (args.boxes) return unsupported(tool, 'bounding boxes');
           if (args.filename || args.depth !== undefined) return unsupported(tool, 'filename/depth options');
@@ -155,13 +166,13 @@ export class FirefoxDriver implements BrowserDriver {
         case 'browser_click': {
           if (args.button && args.button !== 'left') return unsupported(tool, 'middle/right click');
           if (Array.isArray(args.modifiers) && args.modifiers.length) return unsupported(tool, 'click modifiers');
-          return onTabJson('click', { ...target(args.target), double: args.doubleClick === true });
+          return await onTabJson('click', { ...target(args.target), double: args.doubleClick === true });
         }
-        case 'browser_hover': return onTabJson('hover', target(args.target));
+        case 'browser_hover': return await onTabJson('hover', target(args.target));
         case 'browser_type': {
           if (args.slowly) return unsupported(tool, 'per-character keystroke timing');
           if (typeof args.text !== 'string') throw new Error('text must be a string');
-          return onTabJson('type', { ...target(args.target), text: args.text, clear: true, submit: args.submit === true });
+          return await onTabJson('type', { ...target(args.target), text: args.text, clear: true, submit: args.submit === true });
         }
         case 'browser_fill_form': {
           if (!Array.isArray(args.fields)) throw new Error('fields must be an array');
@@ -181,12 +192,12 @@ export class FirefoxDriver implements BrowserDriver {
           if (!Array.isArray(args.values) || args.values.length !== 1 || typeof args.values[0] !== 'string') {
             return unsupported(tool, 'exactly one option value must be supplied');
           }
-          return onTabJson('select_option', { ...target(args.target), value: args.values[0] });
+          return await onTabJson('select_option', { ...target(args.target), value: args.values[0] });
         }
         case 'browser_press_key': {
           const key = requireString(args.key, 'key');
           if (key.includes('+')) return unsupported(tool, 'modifier key combinations');
-          return onTabJson('press_key', { key });
+          return await onTabJson('press_key', { key });
         }
         case 'browser_take_screenshot': {
           if (args.target || args.fullPage) return unsupported(tool, 'element or full-page screenshot');
@@ -209,15 +220,15 @@ export class FirefoxDriver implements BrowserDriver {
           if (args.target || args.element || args.filename) return unsupported(tool, 'element-scoped execution or file output');
           const source = /^(?:\s*async\s*)?(?:\([^)]*\)\s*=>|function\s*\()/s.test(script)
             ? `return (${script})();` : script;
-          return onTabJson('eval', { script: source });
+          return await onTabJson('eval', { script: source });
         }
         case 'browser_console_messages': {
           if (args.filename) return unsupported(tool, 'file output');
-          return onTabJson('get_console_logs');
+          return await onTabJson('get_console_logs');
         }
         case 'browser_network_requests': {
           if (args.filename) return unsupported(tool, 'file output');
-          return onTabJson('get_network', { ...(typeof args.filter === 'string' ? { filter: args.filter } : {}), include_body: false });
+          return await onTabJson('get_network', { ...(typeof args.filter === 'string' ? { filter: args.filter } : {}), include_body: false });
         }
         case 'browser_find': {
           if (args.filename) return unsupported(tool, 'file output');
@@ -237,7 +248,7 @@ export class FirefoxDriver implements BrowserDriver {
           if (args.text && args.textGone) throw new Error('Cannot specify both text and textGone');
           const ms = typeof args.time === 'number' ? Math.round(args.time * 1000) : 5000;
           if (ms < 0 || ms > 30000) throw new Error('time must be 0 to 30 seconds');
-          if (!args.text && !args.textGone) return json('wait', { seconds: ms / 1000 });
+          if (!args.text && !args.textGone) return await json('wait', { seconds: ms / 1000 });
           const expected = requireString(args.text ?? args.textGone, 'text');
           const deadline = Date.now() + ms;
           do {
@@ -252,7 +263,11 @@ export class FirefoxDriver implements BrowserDriver {
         default: return unsupported(tool, 'no corresponding Firefox WebExtension operation');
       }
     } catch (error) {
-      return resultError(`Firefox driver ${tool}: ${error instanceof Error ? error.message : String(error)}`);
+      const message = error instanceof Error ? error.message : String(error);
+      if (message.includes('Missing host permission for the tab')) {
+        return resultError(`Firefox cannot inject into this tab for ${tool}. Browser-managed views such as the JSON viewer, pages without extension access, or a navigation in progress can cause this error. Use a normal HTML page or read the JSON endpoint directly.`);
+      }
+      return resultError(`Firefox driver ${tool}: ${message}`);
     }
   }
 }

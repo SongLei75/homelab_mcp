@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Local homelab MCP tool gateway for shell, file, patch, and log workflows.",
   "engines": {
-    "node": ">=20.11.0"
+    "node": ">=22.13.0"
   },
   "scripts": {
     "dev": "tsx src/index.ts",

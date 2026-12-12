@@ -10,6 +10,7 @@ type Pending = {
 };
 
 type Response = { id?: unknown; result?: unknown; error?: unknown };
+const CONNECT_TIMEOUT_MS = 30_000;
 
 /** Loopback transport to the signed Firefox WebExtension, no remote debugging. */
 export class FirefoxExtensionTransport implements BrowserConnection {
@@ -17,8 +18,6 @@ export class FirefoxExtensionTransport implements BrowserConnection {
   private readonly pending = new Map<string, Pending>();
   private readonly server: WebSocketServer;
   private closed = false;
-  onUnexpectedDisconnect?: () => void;
-
   private constructor(server: WebSocketServer) {
     this.server = server;
     server.on('connection', socket => {
@@ -28,11 +27,11 @@ export class FirefoxExtensionTransport implements BrowserConnection {
       }
       this.socket = socket;
       socket.on('message', data => this.receive(data.toString()));
-      socket.on('close', () => {
+      socket.on('close', code => {
         if (this.socket === socket) {
           this.socket = undefined;
           this.failPending(new Error('Firefox extension disconnected'));
-          if (!this.closed) this.onUnexpectedDisconnect?.();
+          if (!this.closed) console.warn(`Firefox extension disconnected (code ${code}); waiting for reconnection.`);
         }
       });
       socket.on('error', () => {});
@@ -92,10 +91,11 @@ export class FirefoxExtensionTransport implements BrowserConnection {
 
   async send(command: string, params: Record<string, unknown> = {}): Promise<unknown> {
     if (this.closed) throw new Error('Firefox extension bridge is closed');
-    const deadline = Date.now() + 12000;
+    const deadline = Date.now() + CONNECT_TIMEOUT_MS;
     while (this.socket?.readyState !== WebSocket.OPEN) {
       if (this.closed) throw new Error('Firefox extension bridge is closed');
       if (Date.now() > deadline) {
+        console.warn(`Firefox extension did not connect within ${CONNECT_TIMEOUT_MS / 1000}s.`);
         throw new Error('Firefox extension did not connect. Verify the Browser MCP Bridge add-on is enabled in your normal Firefox profile.');
       }
       await new Promise(resolve => setTimeout(resolve, 200));

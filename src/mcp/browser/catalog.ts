@@ -3,7 +3,7 @@
 export const BROWSER_TOOL_CATALOG = [
   {
     "name": "browser_close",
-    "description": "Close the page",
+    "description": "Close the browser and all open tabs",
     "inputSchema": {
       "type": "object",
       "properties": {},

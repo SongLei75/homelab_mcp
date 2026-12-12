@@ -26,8 +26,10 @@ let shuttingDown = false;
 async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
+  const httpClosed = new Promise<void>(resolve => server.close(() => resolve()));
   await close();
-  server.close(() => process.exit(0));
+  await httpClosed;
+  process.exit(0);
 }
 
 process.on('SIGTERM', () => { void shutdown(); });

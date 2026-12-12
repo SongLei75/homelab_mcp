@@ -14,6 +14,7 @@ import type { AppConfig } from '../config.js';
 import type { McpRuntime } from './runtime.js';
 import type { AuthContext } from '../auth/types.js';
 import { hasScope } from '../auth/types.js';
+import { CallbackVerificationError, InvalidEventParamsError } from '../events/service.js';
 import {
   createMessagePublishTool,
   createMessageReadTool,
@@ -129,12 +130,24 @@ export function createMcpServer(
   }
 
   if (runtime) {
-    // MCP Events extension lives in the MCP server, never in a transport adapter.
+    // MCP owns protocol errors and authorization; Events owns subscription behavior.
     for (const method of ['events/list', 'events/subscribe', 'events/unsubscribe'] as const) {
       server.server.setRequestHandler(method, { params: z.object({}).passthrough() }, async params => {
-        const response = await runtime.eventsRpc.handleRpc({ jsonrpc: '2.0', method, params }, auth);
-        if (response.error) throw new ProtocolError(response.error.code, response.error.message, response.error.data);
-        return response.result as Record<string, unknown>;
+        if (config.authMode === 'oauth_jwt' && !hasScope(auth, 'mcp:read')) {
+          throw new ProtocolError(-32001, 'Forbidden: missing required scope mcp:read.');
+        }
+        const subscriberSub = auth?.subject ?? 'local-anonymous';
+        try {
+          if (method === 'events/list') return runtime.events.list();
+          if (method === 'events/subscribe') return await runtime.events.subscribe(params, subscriberSub);
+          return runtime.events.unsubscribe(params, subscriberSub);
+        } catch (error) {
+          if (error instanceof InvalidEventParamsError) throw new ProtocolError(-32602, error.message);
+          if (error instanceof CallbackVerificationError) {
+            throw new ProtocolError(-32015, error.message, { reason: error.reason });
+          }
+          throw error;
+        }
       });
     }
   }

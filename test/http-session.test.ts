@@ -1,9 +1,7 @@
 import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-
+import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-
 import { createApp } from '../src/http/app.js';
 import type { AppConfig } from '../src/config.js';
 
@@ -18,6 +16,7 @@ function testConfig(auditLogFile: string, allowedOrigins: string[] = []): AppCon
     maxOutputBytes: 4096,
     auditLogFile,
     auditMaxBytes: 1024 * 1024,
+    collab: { dbPath: join(dirname(auditLogFile), 'events.db') },
     playwrightEnabled: false
   };
 }
