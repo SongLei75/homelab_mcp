@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { CollabConfig } from '../config.js';
-
-const CHANNEL_REGEX = /^[a-zA-Z0-9._-]{1,64}$/;
+import { validateChannel } from './channel.js';
 
 export interface PublishMessageInput {
   channel: string;
@@ -13,9 +12,7 @@ export interface PublishMessageInput {
 }
 
 export interface PublishedMessageResult {
-  seq: number;
   messageId: string;
-  eventId: string;
   channel: string;
   createdAt: string;
   deduplicated: boolean;
@@ -43,22 +40,8 @@ export class MessageStore {
     private readonly config: CollabConfig
   ) {}
 
-  public validateChannel(channel: string): string {
-    const trimmed = channel.trim();
-    if (
-      !trimmed ||
-      trimmed.length > this.config.maxChannelNameLength ||
-      !CHANNEL_REGEX.test(trimmed)
-    ) {
-      throw new Error(
-        `Invalid channel name "${channel}". Allowed: 1-${this.config.maxChannelNameLength} chars [a-zA-Z0-9._-].`
-      );
-    }
-    return trimmed;
-  }
-
   public publishMessage(input: PublishMessageInput): PublishedMessageResult {
-    const channel = this.validateChannel(input.channel);
+    const channel = validateChannel(input.channel, this.config.maxChannelNameLength);
     const byteLength = Buffer.byteLength(input.content, 'utf8');
     if (byteLength === 0 || byteLength > this.config.maxMessageContentBytes) {
       throw new Error(
@@ -76,27 +59,23 @@ export class MessageStore {
       if (idempotencyKey) {
         const existing = this.db
           .prepare(
-            `SELECT m.seq, m.message_id, m.channel, m.created_at, e.event_id
+            `SELECT m.message_id, m.channel, m.created_at
              FROM messages m
              JOIN events e ON e.message_id = m.message_id
              WHERE m.sender_sub = ? AND m.channel = ? AND m.idempotency_key = ?`
           )
           .get(input.senderSub, channel, idempotencyKey) as
           | {
-              seq: number;
               message_id: string;
               channel: string;
               created_at: string;
-              event_id: string;
             }
           | undefined;
 
         if (existing) {
           this.db.exec('COMMIT');
           return {
-            seq: existing.seq,
             messageId: existing.message_id,
-            eventId: existing.event_id,
             channel: existing.channel,
             createdAt: existing.created_at,
             deduplicated: true
@@ -108,11 +87,10 @@ export class MessageStore {
       const eventId = `evt_${randomUUID().replace(/-/g, '')}`;
       const createdAt = new Date().toISOString();
 
-      const msgResult = this.db
-        .prepare(
-          `INSERT INTO messages (message_id, channel, content, sender_sub, sender_name, idempotency_key, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`
-        )
+      this.db.prepare(
+        `INSERT INTO messages (message_id, channel, content, sender_sub, sender_name, idempotency_key, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
         .run(
           messageId,
           channel,
@@ -123,7 +101,6 @@ export class MessageStore {
           createdAt
         );
 
-      const seq = Number(msgResult.lastInsertRowid);
       const payloadJson = JSON.stringify({
         message_id: messageId,
         channel,
@@ -147,9 +124,7 @@ export class MessageStore {
 
       this.db.exec('COMMIT');
       return {
-        seq,
         messageId,
-        eventId,
         channel,
         createdAt,
         deduplicated: false
@@ -165,7 +140,7 @@ export class MessageStore {
     afterId = 0,
     limit = this.config.defaultReadLimit
   ): ReadMessagesResult {
-    const channel = this.validateChannel(rawChannel);
+    const channel = validateChannel(rawChannel, this.config.maxChannelNameLength);
     const safeAfterId = Math.max(0, Math.floor(afterId));
     const safeLimit = Math.min(
       this.config.maxReadLimit,

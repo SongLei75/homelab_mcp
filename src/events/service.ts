@@ -1,5 +1,5 @@
 import type { CollabConfig } from '../config.js';
-import type { MessageStore } from '../messages/store.js';
+import { validateChannel } from '../messages/channel.js';
 import type { WebhookDispatcher } from './dispatcher.js';
 import { assertSafeWebhookUrl, decodeWebhookSecret } from './security.js';
 import type { EventSubscriptionStore } from './store.js';
@@ -18,7 +18,6 @@ function invalid(message: string): never {
 
 export class EventsService {
   constructor(
-    private readonly messageStore: MessageStore,
     private readonly subStore: EventSubscriptionStore,
     private readonly dispatcher: WebhookDispatcher,
     private readonly config: CollabConfig
@@ -151,7 +150,7 @@ export class EventsService {
 
   private validateChannel(channel: string): string {
     try {
-      return this.messageStore.validateChannel(channel);
+      return validateChannel(channel, this.config.maxChannelNameLength);
     } catch (error) {
       invalid(error instanceof Error ? error.message : 'Invalid channel name.');
     }

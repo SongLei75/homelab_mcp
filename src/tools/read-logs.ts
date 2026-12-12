@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 
 import type { CallToolResult } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
@@ -11,6 +10,10 @@ import { textOutputSchema, toolResult } from './schema.js';
 function truncateUtf8(text: string, maxBytes: number): string {
   const bytes = Buffer.from(text, 'utf8');
   return bytes.subarray(0, maxBytes).toString('utf8');
+}
+
+function quoteShellArg(value: string): string {
+  return `"${value.replace(/["\\$`]/g, '\\$&')}"`;
 }
 
 export const readLogsInputSchema = z.object({
@@ -47,7 +50,7 @@ export function createReadLogsTool(audit: AuditLogger) {
       if (parsed.source === 'journalctl') {
         const parts = ['journalctl'];
         if (parsed.user) parts.push('--user');
-        if (parsed.unit) parts.push('-u', JSON.stringify(parsed.unit));
+        if (parsed.unit) parts.push('-u', quoteShellArg(parsed.unit));
         parts.push('-n', String(lines), '--no-pager');
         const result = await execCommand({ command: parts.join(' '), maxOutputBytes });
         text = `${result.stdout}${result.stderr ? `\n${result.stderr}` : ''}`.trimEnd();
@@ -57,7 +60,7 @@ export function createReadLogsTool(audit: AuditLogger) {
           throw new Error('path is required when source=file');
         }
         const result = await execCommand({
-          command: `tail -n ${lines} ${JSON.stringify(parsed.path)}`,
+          command: `tail -n ${lines} -- ${quoteShellArg(parsed.path)}`,
           maxOutputBytes
         });
         text = `${result.stdout}${result.stderr ? `\n${result.stderr}` : ''}`.trimEnd();

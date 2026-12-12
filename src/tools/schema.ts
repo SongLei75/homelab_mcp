@@ -6,7 +6,7 @@ import type { AuthMode } from '../config.js';
 export function toolSecuritySchemes(authMode: AuthMode, requiredScope: string) {
   if (authMode === 'off') return [{ type: 'noauth' }] as const;
   if (authMode === 'oauth_jwt') return [{ type: 'oauth2', scopes: [requiredScope] }] as const;
-  // Do not claim that static-bearer or placeholder tools allow anonymous access.
+  // Do not claim that static-bearer tools allow anonymous access.
   return undefined;
 }
 

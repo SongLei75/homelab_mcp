@@ -259,7 +259,6 @@ export class FirefoxDriver implements BrowserDriver {
           } while (Date.now() < deadline);
           return resultError(`Firefox timed out waiting for page text: ${expected}`);
         }
-        case 'browser_close': return unsupported(tool, 'closing your everyday Firefox browser is disabled');
         default: return unsupported(tool, 'no corresponding Firefox WebExtension operation');
       }
     } catch (error) {

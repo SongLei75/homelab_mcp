@@ -20,7 +20,6 @@ describe('per-tool security metadata', () => {
 
   it('does not misrepresent non-OAuth authentication as noauth', () => {
     expect(toolSecuritySchemes('static_bearer', 'mcp:read')).toBeUndefined();
-    expect(toolSecuritySchemes('oauth_placeholder', 'mcp:read')).toBeUndefined();
   });
 
   it.each([

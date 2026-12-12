@@ -14,7 +14,6 @@ export interface McpRuntime {
   collab: CollabRuntime;
   events: EventsService;
   dispatcher: WebhookDispatcher;
-  messageStore: MessageStore;
   subscriptionStore: EventSubscriptionStore;
   setResourceNotifier(fn: (uri: string) => void | Promise<void>): void;
   close(): Promise<void>;
@@ -27,7 +26,7 @@ export async function createMcpRuntime(config: AppConfig): Promise<McpRuntime> {
   const messages = new MessageStore(db, options);
   const subscriptions = new EventSubscriptionStore(db);
   const dispatcher = new WebhookDispatcher(subscriptions, options);
-  const events = new EventsService(messages, subscriptions, dispatcher, options);
+  const events = new EventsService(subscriptions, dispatcher, options);
   let notifier: (uri: string) => void | Promise<void> = () => {};
   dispatcher.start();
   const drivers = createBrowserDrivers({
@@ -43,7 +42,7 @@ export async function createMcpRuntime(config: AppConfig): Promise<McpRuntime> {
   return {
     browser,
     collab, events, dispatcher,
-    messageStore: messages, subscriptionStore: subscriptions,
+    subscriptionStore: subscriptions,
     setResourceNotifier(fn) { notifier = fn; },
     async close() {
       dispatcher.stop();

@@ -164,5 +164,5 @@ export async function createApp(config: AppConfig) {
   });
 
   const close = () => runtime.close();
-  return { app, audit, close, dispatcher: runtime.dispatcher, messageStore: runtime.messageStore, subscriptionStore: runtime.subscriptionStore };
+  return { app, audit, close, dispatcher: runtime.dispatcher, subscriptionStore: runtime.subscriptionStore };
 }

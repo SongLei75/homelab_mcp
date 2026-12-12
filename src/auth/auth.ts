@@ -33,18 +33,7 @@ export function createAuthMiddleware(config: AppConfig, audit: AuditLogger): Mid
       return;
     }
 
-    if (config.authMode === 'oauth_placeholder') {
-      await audit.write({
-        requestId,
-        event: 'auth.oauth_placeholder',
-        decision: 'deny',
-        reason: 'OAuth is intentionally not implemented in P0',
-        authMode: config.authMode
-      });
-      return c.json({ error: 'oauth_placeholder_not_implemented' }, 501);
-    }
-
-    // Local tunnel credentials are validated separately from public Auth0 JWTs.
+    // Local tunnel credentials are validated separately from public OAuth JWTs.
     // A loopback IP is not sufficient: Cloudflare Tunnel also connects via loopback.
     const tunnelToken = c.req.header(tunnelHeaderName);
     if (config.authMode === 'oauth_jwt' && config.tunnelToken && tunnelToken !== undefined) {
@@ -83,7 +72,7 @@ export function createAuthMiddleware(config: AppConfig, audit: AuditLogger): Mid
       return;
     }
 
-    if (config.authMode !== 'oauth_jwt' || !config.oauthJwt || !oauthJwtVerifier) {
+    if (!config.oauthJwt || !oauthJwtVerifier) {
       await audit.write({
         requestId,
         event: 'auth.config',

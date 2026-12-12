@@ -33,7 +33,7 @@ describe('read_logs', () => {
     const result = await tool.handler({ source: 'file', path: '/tmp/app.log', lines: 2, maxOutputBytes: 100 });
 
     expect(execCommandMock).toHaveBeenCalledWith({
-      command: 'tail -n 2 "/tmp/app.log"',
+      command: 'tail -n 2 -- "/tmp/app.log"',
       maxOutputBytes: 100
     });
     expect(result.content?.[0]).toMatchObject({ text: 'line2\nline3' });

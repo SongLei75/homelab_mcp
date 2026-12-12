@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import net from 'node:net';
 import { join } from 'node:path';
 
-export type AuthMode = 'off' | 'static_bearer' | 'oauth_placeholder' | 'oauth_jwt';
+export type AuthMode = 'off' | 'static_bearer' | 'oauth_jwt';
 
 export interface OAuthJwtConfig {
   provider: string;
@@ -97,7 +97,7 @@ function parsePositiveInt(value: string | undefined, fallback: number, name: str
 
 function parseAuthMode(value: string | undefined): AuthMode {
   const mode = (value ?? 'off').trim();
-  if (mode === 'off' || mode === 'static_bearer' || mode === 'oauth_placeholder' || mode === 'oauth_jwt') return mode;
+  if (mode === 'off' || mode === 'static_bearer' || mode === 'oauth_jwt') return mode;
   throw new Error(`Invalid MCP_AUTH_MODE: ${mode}`);
 }
 
@@ -124,8 +124,7 @@ function trimTrailingSlash(value: string): string {
 function normalizeIssuer(value: string | undefined): string | undefined {
   const raw = value?.trim();
   if (!raw) return undefined;
-  const withScheme = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
-  const url = new URL(withScheme);
+  const url = new URL(raw);
   url.pathname = url.pathname.replace(/\/+$/, '') + '/';
   url.search = '';
   url.hash = '';
@@ -137,10 +136,10 @@ function buildOAuthJwtConfig(
   publicBaseUrl: string | undefined,
   resourceIdentifier: string | undefined
 ): OAuthJwtConfig | undefined {
-  const issuer = normalizeIssuer(env.OAUTH_ISSUER ?? env.AUTH0_ISSUER ?? env.AUTH0_DOMAIN);
-  const audience = env.OAUTH_AUDIENCE?.trim() || env.AUTH0_AUDIENCE?.trim() || resourceIdentifier;
-  const provider = env.OAUTH_PROVIDER?.trim() || (env.AUTH0_DOMAIN || env.AUTH0_ISSUER ? 'auth0' : 'generic_oidc');
-  const requiredScopes = parseCsv(env.OAUTH_REQUIRED_SCOPES ?? env.AUTH0_REQUIRED_SCOPES, ['mcp:read']);
+  const issuer = normalizeIssuer(env.OAUTH_ISSUER);
+  const audience = env.OAUTH_AUDIENCE?.trim();
+  const provider = env.OAUTH_PROVIDER?.trim() || 'generic_oidc';
+  const requiredScopes = parseCsv(env.OAUTH_REQUIRED_SCOPES, ['mcp:read']);
 
   if (!issuer || !audience || !resourceIdentifier || !publicBaseUrl) return undefined;
 
@@ -191,7 +190,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const publicBaseUrl = env.MCP_PUBLIC_BASE_URL?.trim()
     ? trimTrailingSlash(env.MCP_PUBLIC_BASE_URL.trim())
     : undefined;
-  const resourceIdentifier = env.MCP_RESOURCE_IDENTIFIER?.trim() || env.MCP_RESOURCE?.trim();
+  const resourceIdentifier = env.MCP_RESOURCE_IDENTIFIER?.trim();
   const oauthJwt = buildOAuthJwtConfig(env, publicBaseUrl, resourceIdentifier);
 
   if (authMode === 'static_bearer' && !staticBearerToken) {
@@ -200,7 +199,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 
   if (authMode === 'oauth_jwt' && !oauthJwt) {
     throw new Error(
-      'MCP_AUTH_MODE=oauth_jwt requires MCP_PUBLIC_BASE_URL, MCP_RESOURCE_IDENTIFIER, OAUTH_ISSUER, and OAUTH_AUDIENCE. AUTH0_DOMAIN/AUTH0_AUDIENCE may be used as compatibility inputs.'
+      'MCP_AUTH_MODE=oauth_jwt requires MCP_PUBLIC_BASE_URL, MCP_RESOURCE_IDENTIFIER, OAUTH_ISSUER, and OAUTH_AUDIENCE.'
     );
   }
 

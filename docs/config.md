@@ -14,10 +14,9 @@ event database uses the built-in `node:sqlite` module.
 - `static_bearer`: require `MCP_STATIC_BEARER_TOKEN`.
 - `oauth_jwt`: verify OAuth/OIDC JWT access tokens with issuer, audience, JWKS,
   and scopes.
-- `oauth_placeholder`: legacy placeholder mode.
 
-Auth0 is not a separate core auth mode. It is only a compatibility input for
-`oauth_jwt`; generic OIDC style variables are preferred.
+Auth0 is an OAuth/OIDC token issuer and is configured through the `OAUTH_*`
+variables like any other provider.
 
 ## OAuth/JWT variables
 
